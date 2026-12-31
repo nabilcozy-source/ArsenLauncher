@@ -1,0 +1,80 @@
+name: Build Arsen Launcher
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ambil kode sumber (Zalith Launcher 2 Plus, GPL-3.0)
+        uses: actions/checkout@v7
+        with:
+          repository: Star1xr/ZalithLauncher2Plus
+          ref: 7d7578c5542f65751af4f50963fd74aaa6c5bf1c
+          submodules: recursive
+      - name: Ganti identitas menjadi Arsen Launcher
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          cat > "$RUNNER_TEMP/rebrand.py" <<'PY'
+          import pathlib, re, os, sys
+          root = pathlib.Path(sys.argv[1]); app = root/"ZalithLauncher"; main = app/"src/main"
+          repo = os.environ.get("REPO_URL", "https://github.com")
+
+          def sub(path, old, new, count=1):
+              t = path.read_text(encoding="utf-8")
+              if old not in t: sys.exit(f"Teks tidak ditemukan di {path}: {old}")
+              path.write_text(t.replace(old, new, count), encoding="utf-8")
+
+          p = app/"gradle.properties"; t = p.read_text(encoding="utf-8")
+          for k, v in {"launcher_name":"ArsenLauncher", "launcher_app_name":"Arsen Launcher",
+                       "launcher_short_name":"Arsen", "url_home":repo}.items():
+              t = re.sub(rf"(?m)^{k}=.*$", f"{k}={v}", t)
+          p.write_text(t, encoding="utf-8")
+
+          g = app/"build.gradle.kts"
+          sub(g, "applicationId = zalithPackageName", 'applicationId = "com.arsen.launcher"')
+          sub(g, 'applicationIdSuffix = ".v2"', "")
+
+          # Akun offline hanya bisa dipakai setelah ada akun Microsoft (pemilik game)
+          sub(main/"java/com/movtery/zalithlauncher/game/account/AccountsManager.kt",
+              "val isOffline = false // Reserved for future logic", "val isOffline = !hasMicrosoftAccount()")
+
+          u = main/"java/com/movtery/zalithlauncher/path/UrlManager.kt"
+          api = repo.replace("https://github.com/", "https://api.github.com/repos/")
+          sub(u, 'URL_PROJECT: String = "https://github.com/Star1xr/ZalithLauncher2Plus"', f'URL_PROJECT: String = "{repo}"')
+          sub(u, "https://api.github.com/repos/Star1xr/ZalithLauncher2Plus/releases/latest", api + "/releases/latest")
+
+          for s in main.glob("res/values*/strings.xml"):
+              t = s.read_text(encoding="utf-8")
+              t = re.sub(r'(<string name="about_launcher_author_star1xr_text">).*?(</string>)', r"\1Author of Zalith Launcher 2+\2", t)
+              s.write_text(t, encoding="utf-8")
+
+          (main/"res/values/ic_launcher_background.xml").write_text(
+              '<resources><color name="ic_launcher_background">#14213D</color></resources>\n')
+          for name, color in (("ic_launcher_foreground", "#4ADE80"), ("ic_launcher_monochrome", "#FFFFFF")):
+              (main/f"res/drawable/{name}.xml").write_text(f"""<vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="{color}" android:fillType="evenOdd"
+                  android:pathData="M48,28h12l20,52h-13l-4,-12h-18l-4,12h-13z M49,57h10l-5,-15z"/>
+          </vector>
+          """)
+          print("Rebrand Arsen Launcher selesai")
+          PY
+          python3 -I "$RUNNER_TEMP/rebrand.py" "$GITHUB_WORKSPACE"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build APK (arm64)
+        env:
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          chmod +x gradlew
+          ./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ArsenLauncher-apk
+          path: ZalithLauncher/build/outputs/apk/debug/*.apk
+          
